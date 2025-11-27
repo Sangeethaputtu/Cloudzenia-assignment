@@ -132,3 +132,39 @@ module "ecs" {
   app_sg_id       = module.security.app_sg_id
   alb_tg_arn      = module.alb.ecs_tg_arn
 }
+
+# ------------------------------
+# NAT gateway for private subnets
+# ------------------------------
+# Elastic IP for NAT
+resource "aws_eip" "nat" {
+  vpc = true
+  tags = { Name = "${var.project}-nat-eip" }
+}
+
+# Use the first public subnet to host the NAT gateway
+resource "aws_nat_gateway" "this" {
+  allocation_id = aws_eip.nat.id
+  subnet_id     = module.vpc.public_subnet_ids[0]
+  tags = { Name = "${var.project}-natgw" }
+}
+
+# Route table for private subnets -> NAT
+resource "aws_route_table" "private" {
+  vpc_id = module.vpc.vpc_id
+  tags = { Name = "${var.project}-private-rt" }
+}
+
+# Route 0.0.0.0/0 -> NAT
+resource "aws_route" "private_default" {
+  route_table_id         = aws_route_table.private.id
+  destination_cidr_block = "0.0.0.0/0"
+  nat_gateway_id         = aws_nat_gateway.this.id
+}
+
+# Associate the private subnets to the new private route table
+resource "aws_route_table_association" "private_assoc" {
+  for_each     = toset(module.vpc.private_subnet_ids)
+  subnet_id    = each.key
+  route_table_id = aws_route_table.private.id
+}
